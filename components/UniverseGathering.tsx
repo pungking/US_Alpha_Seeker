@@ -8,8 +8,10 @@ import {
   buildStage0Artifact,
   buildStage0SourceFileEvidence,
   classifyStage0RowEvidence,
+  hashBytesSha256,
   validateStage0ArtifactForStage1
 } from '../services/stage0SourceEvidenceContract.mjs';
+import { applyRegularCloseSnapshot, REGULAR_CLOSE_FILE } from '../services/stage0RegularClose.mjs';
 
 declare global {
   interface Window {
@@ -796,7 +798,7 @@ const UniverseGathering: React.FC<Props> = ({ onAuthSuccess, isActive, apiStatus
       
       try {
           // STRICTLY USE DRIVE ONLY
-          const { assets, sourceFiles, financialLineageContract, generatedAt } = await mountFinancialEngine(token);
+          const { assets, sourceFiles, financialLineageContract, generatedAt, regularCloseEvidence } = await mountFinancialEngine(token);
           
           if (assets.length === 0) throw new Error("Engine Stall: Zero assets loaded from Drive.");
 
@@ -829,6 +831,7 @@ const UniverseGathering: React.FC<Props> = ({ onAuthSuccess, isActive, apiStatus
               eligibleUniverse,
               monitoringUniverse,
               financialLineageContract,
+              regularCloseEvidence,
               manifestBase: {
                   version: "13.5.1", 
                   provider: "Drive_V13_Original_Files", 
@@ -1000,6 +1003,11 @@ const UniverseGathering: React.FC<Props> = ({ onAuthSuccess, isActive, apiStatus
           throw new Error(`Stage0 source contract incomplete: verified=${sourceFiles.length}/${cylinders.length}`);
       }
 
+      const strictClose = (import.meta as any).env?.VITE_REQUIRE_REGULAR_CLOSE_SNAPSHOT === 'true';
+      const closeMeta = strictClose ? await findSourceFile(token, REGULAR_CLOSE_FILE, systemMapFolderId) : null;
+      if (strictClose && !closeMeta) throw new Error('REGULAR_CLOSE_SNAPSHOT_MISSING');
+      const closeDownload = closeMeta ? await downloadSourceFile(token, closeMeta.id) : null;
+
       const generatedAt = new Date().toISOString();
       const financialLineage = await applyStage0FinancialPublicationLineage({
           rows: masterUniverse,
@@ -1011,7 +1019,16 @@ const UniverseGathering: React.FC<Props> = ({ onAuthSuccess, isActive, apiStatus
           identityMapRawBytes: identityMapDownload.rawBytes,
           referenceTime: generatedAt
       });
-      const financialLineageRows = financialLineage.rows as unknown as MasterTicker[];
+      let financialLineageRows = financialLineage.rows as unknown as MasterTicker[];
+      let regularCloseEvidence: any = null;
+      if (closeDownload) {
+          const quoteResult = applyRegularCloseSnapshot(financialLineageRows,
+              parseDriveJsonText(closeDownload.rawText),
+              await hashBytesSha256(closeDownload.rawBytes), generatedAt);
+          financialLineageRows = quoteResult.rows as MasterTicker[];
+          regularCloseEvidence = quoteResult.evidence;
+          addLog(`Regular close ${regularCloseEvidence.session}: ${regularCloseEvidence.pricedCount} verified; ${regularCloseEvidence.excludedCount} excluded.`, 'ok');
+      }
       const finalRegistry = new Map(financialLineageRows.map((row) => [row.symbol, row]));
       setGatheredRegistry(finalRegistry);
       addLog(
@@ -1019,7 +1036,7 @@ const UniverseGathering: React.FC<Props> = ({ onAuthSuccess, isActive, apiStatus
           financialLineage.contract.verifiedRows > 0 ? 'ok' : 'warn'
       );
 
-      return { assets: financialLineageRows, sourceFiles, financialLineageContract: financialLineage.contract, generatedAt };
+      return { assets: financialLineageRows, sourceFiles, financialLineageContract: financialLineage.contract, generatedAt, regularCloseEvidence };
   };
 
   // [V13] Enhanced Data Processor for 28 Metrics
