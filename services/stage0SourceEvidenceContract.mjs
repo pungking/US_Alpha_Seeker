@@ -1,3 +1,5 @@
+import { regularCloseRowsValid } from './stage0RegularClose.mjs';
+
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const COMPLETE_SOURCE_COUNT = 26;
 const STAGE0_SCHEMA_VERSION = 'stage0-source-truth-v2';
@@ -764,6 +766,7 @@ export const buildStage0Artifact = async ({
   eligibleUniverse,
   monitoringUniverse,
   financialLineageContract,
+  regularCloseEvidence = null,
   manifestBase = {}
 }) => {
   const orderedSourceFiles = [...sourceFiles]
@@ -779,10 +782,14 @@ export const buildStage0Artifact = async ({
     || !SHA256_RE.test(normalizeText(financialLineageContract?.identityMapCanonicalSha256))) {
     throw new Error('STAGE0_SEC_FINANCIAL_LINEAGE_CONTRACT_INVALID');
   }
+  if (regularCloseEvidence && !regularCloseRowsValid(regularCloseEvidence, universe, eligibleUniverse, generatedAt)) {
+    throw new Error('REGULAR_CLOSE_EVIDENCE_INVALID');
+  }
   const inputHash = await hashCanonicalJsonSha256({
     sourceInventorySha256,
     financialLineageArtifactSha256: financialLineageContract.artifactContentSha256,
-    identityMapContentSha256: financialLineageContract.identityMapContentSha256
+    identityMapContentSha256: financialLineageContract.identityMapContentSha256,
+    ...(regularCloseEvidence ? { regularCloseEvidence } : {})
   });
   const artifact = {
     manifest: {},
@@ -813,6 +820,7 @@ export const buildStage0Artifact = async ({
       outputHash: 'CANONICAL_STAGE0_ROWS_EXCLUDING_UPDATED_AND_QUOTE_RETRIEVED_AT'
     },
     sourceFiles: orderedSourceFiles,
+    ...(regularCloseEvidence ? { regularCloseEvidence } : {}),
     financialLineageContract: { ...financialLineageContract },
     inputCount: artifact.universe.length,
     eligibleCount: artifact.eligible_universe.length,
@@ -882,11 +890,15 @@ export const validateStage0ArtifactForStage1 = async (artifact = {}) => {
     const expectedInputHash = await hashCanonicalJsonSha256({
       sourceInventorySha256: inventoryHash,
       financialLineageArtifactSha256: manifest?.financialLineageContract?.artifactContentSha256,
-      identityMapContentSha256: manifest?.financialLineageContract?.identityMapContentSha256
+      identityMapContentSha256: manifest?.financialLineageContract?.identityMapContentSha256,
+      ...(manifest.regularCloseEvidence ? { regularCloseEvidence: manifest.regularCloseEvidence } : {})
     });
     pushReason(reasons, expectedInputHash !== manifest?.inputHash, 'SOURCE_INVENTORY_HASH_MISMATCH');
     pushReason(reasons, manifest?.runId !== `stage0-${expectedInputHash.slice(0, 16)}`, 'MANIFEST_IDENTITY_INVALID');
   }
+  pushReason(reasons, manifest.regularCloseEvidence &&
+    !regularCloseRowsValid(manifest.regularCloseEvidence, universe, eligibleUniverse, manifest.generatedAt),
+    'REGULAR_CLOSE_EVIDENCE_INVALID');
   const lineage = manifest?.financialLineageContract || {};
   const verifiedRows = universe.filter((row) => VERIFIED_FINANCIAL_LINEAGE.has(normalizeText(row?.financialLineageClassification).toUpperCase())).length;
   const notApplicableRows = universe.filter((row) => normalizeText(row?.financialLineageClassification).toUpperCase() === 'FINANCIAL_LINEAGE_NOT_APPLICABLE').length;

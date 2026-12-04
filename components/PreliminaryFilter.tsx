@@ -12,6 +12,7 @@ import { fetchPortalIndices } from '../services/portalIndicesService';
 import { formatKstFilenameTimestamp } from '../services/timeService';
 import { assertDriveOk, parseDriveJsonText } from '../services/driveJsonUtils';
 import { validateStage0ArtifactForStage1 } from '../services/stage0SourceEvidenceContract.mjs';
+import { regularCloseEvidenceValid } from '../services/stage0RegularClose.mjs';
 import { buildStage1Artifact, evaluateStage1Universe } from '../services/stage1PointInTimeFilterContract.mjs';
 
 // [STAGE 0 -> 1 DATA STRUCTURE]
@@ -255,6 +256,11 @@ const PreliminaryFilter: React.FC<Props> = ({ autoStart, onComplete }) => {
           const stage0Validation = await validateStage0ArtifactForStage1(content);
           if (!stage0Validation.valid) {
               throw new Error(`Stage 0 source contract invalid: ${stage0Validation.reasons.join(',')}`);
+          }
+          const strictClose = (import.meta as any).env?.VITE_REQUIRE_REGULAR_CLOSE_SNAPSHOT === 'true';
+          if ((strictClose || stage0Validation.manifest?.regularCloseEvidence) &&
+              !regularCloseEvidenceValid(stage0Validation.manifest?.regularCloseEvidence, new Date().toISOString())) {
+              throw new Error('REGULAR_CLOSE_SNAPSHOT_REQUIRED_OR_EXPIRED');
           }
           const stage0FileName = String(stage0Source?.name || '');
           setStage0SourceFile(stage0FileName || null);
